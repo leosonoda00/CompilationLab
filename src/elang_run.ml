@@ -7,18 +7,41 @@ let binop_bool_to_int f x y = if f x y then 1 else 0
 (* [eval_binop b x y] evaluates the binary operation [b] on the arguments [x]
    and [y].*)
 let eval_binop (b: binop) : int -> int -> int =
-  match b with
-   | _ -> fun x y -> 0
+   match b with
+   | Eadd -> ( + )
+   | Esub -> ( - )
+   | Emul -> ( * )
+   | Ediv -> ( / )
+   | Emod -> ( mod )
+   | Exor -> ( lxor )
+   | Eclt -> binop_bool_to_int ( < )
+   | Ecle -> binop_bool_to_int ( <= )
+   | Ecgt -> binop_bool_to_int ( > )
+   | Ecge -> binop_bool_to_int ( >= )
+   | Eceq -> binop_bool_to_int ( = )
+   | Ecne -> binop_bool_to_int ( <> )
 
 (* [eval_unop u x] evaluates the unary operation [u] on the argument [x].*)
 let eval_unop (u: unop) : int -> int =
-  match u with
-   | _ -> fun x -> 0
+   match u with
+   | Eneg -> fun x -> - x
 
 (* [eval_eexpr st e] evaluates the expression [e] in state [st]. Returns a
    error if necessary.*)
 let rec eval_eexpr st (e : expr) : int res =
-   Error "eval_eexpr not implemented yet."
+     match e with
+  | Eint n -> OK n
+  | Evar x ->
+    (match Hashtbl.find_opt st.env x with
+     | Some v -> OK v
+     | None -> Error (Printf.sprintf "Unknown variable %s" x))
+  | Eunop (u, e1) ->
+    eval_eexpr st e1 >>= fun v -> OK (eval_unop u v)
+  | Ebinop (b, e1, e2) ->
+    eval_eexpr st e1 >>= fun v1 ->
+    eval_eexpr st e2 >>= fun v2 ->
+    if (b = Ediv || b = Emod) && v2 = 0 then Error "Division by zero"
+    else OK (eval_binop b v1 v2)
 
 (* [eval_einstr oc st ins] evaluates instruction [ins] starting from state [st].
 
@@ -34,7 +57,34 @@ let rec eval_eexpr st (e : expr) : int res =
    - [st'] is the updated state.*)
 let rec eval_einstr oc (st: int state) (ins: instr) :
   (int option * int state) res =
-   Error "eval_einstr not implemented yet."
+  match ins with
+  | Iassign (x, e) ->
+    eval_eexpr st e >>= fun v ->
+    Hashtbl.replace st.env x v;
+    OK (None, st)
+  | Iif (c, t, e) ->
+    eval_eexpr st c >>= fun v ->
+    if v <> 0 then eval_einstr oc st t else eval_einstr oc st e
+  | Iwhile (c, b) ->
+    eval_eexpr st c >>= fun v ->
+    if v <> 0 then
+      eval_einstr oc st b >>= fun (r, st') ->
+      (match r with
+       | Some _ -> OK (r, st')
+       | None -> eval_einstr oc st' ins)
+    else OK (None, st)
+  | Iblock [] -> OK (None, st)
+  | Iblock (i :: rest) ->
+    eval_einstr oc st i >>= fun (r, st') ->
+    (match r with
+     | Some _ -> OK (r, st')
+     | None -> eval_einstr oc st' (Iblock rest))
+  | Ireturn e ->
+    eval_eexpr st e >>= fun v -> OK (Some v, st)
+  | Iprint e ->
+    eval_eexpr st e >>= fun v ->
+    Format.fprintf oc "%d\n" v;
+    OK (None, st)
 
 (* [eval_efun oc st f fname vargs] evaluates the function [f] (whose name is
    [fname]) starting from the state [st], with the arguments [vargs].

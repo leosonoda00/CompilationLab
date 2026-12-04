@@ -44,8 +44,16 @@ let rec make_eexpr_of_ast (typ_var : (string, unit) Hashtbl.t) (a: tree) : expr 
   let res =
     match a with
     | Node(t, [e1; e2]) when tag_is_binop t ->
-         Error (Printf.sprintf "Unacceptable ast in make_eexpr_of_ast %s"
-                        (string_of_ast a))
+      make_eexpr_of_ast typ_var e1 >>= fun x1 ->
+      make_eexpr_of_ast typ_var e2 >>= fun x2 ->
+      OK (Ebinop (binop_of_tag t, x1, x2))
+    | Node(Tneg, [e]) ->
+      make_eexpr_of_ast typ_var e >>= fun x ->
+      OK (Eunop (Eneg, x))
+    | Node(Tint, [IntLeaf n]) -> OK (Eint n)
+    | StringLeaf s ->
+      if Hashtbl.mem typ_var s then OK (Evar s)
+      else Error (Printf.sprintf "Variable %s used before being assigned" s)
     | _ -> Error (Printf.sprintf "Unacceptable ast in make_eexpr_of_ast %s"
                     (string_of_ast a))
   in
@@ -58,6 +66,25 @@ let rec make_einstr_of_ast (typ_var : (string, unit) Hashtbl.t) (a: tree) : inst
   let res =
     match a with
     (* TODO *)
+    | Node(Tassign, [Node(Tassignvar, [StringLeaf x; e])]) ->
+      make_eexpr_of_ast typ_var e >>= fun e' ->
+      Hashtbl.replace typ_var x ();
+      OK (Iassign (x, e'))
+    | Node(Tif, [c; t; e]) ->
+      make_eexpr_of_ast typ_var c >>= fun c' ->
+      make_einstr_of_ast typ_var t >>= fun t' ->
+      make_einstr_of_ast typ_var e >>= fun e' ->
+      OK (Iif (c', t', e'))
+    | Node(Twhile, [c; b]) ->
+      make_eexpr_of_ast typ_var c >>= fun c' ->
+      make_einstr_of_ast typ_var b >>= fun b' ->
+      OK (Iwhile (c', b'))
+    | Node(Treturn, [e]) ->
+      make_eexpr_of_ast typ_var e >>= fun e' -> OK (Ireturn e')
+    | Node(Tprint, [e]) ->
+      make_eexpr_of_ast typ_var e >>= fun e' -> OK (Iprint e')
+    | Node(Tblock, l) ->
+      list_map_res (make_einstr_of_ast typ_var) l >>= fun l' -> OK (Iblock l')
     | _ -> Error (Printf.sprintf "Unacceptable ast in make_einstr_of_ast %s"
                     (string_of_ast a))
   in
@@ -77,8 +104,10 @@ let make_fundef_of_ast (a: tree) : (string * efun) res =
   match a with
   | Node (Tfundef, [StringLeaf fname; Node (Tfunargs, fargs); fbody]) ->
     list_map_res make_ident fargs >>= fun fargs ->
-     (* TODO *)
-     Error "make_fundef_of_ast: Not implemented, yet."
+    let typ_var = Hashtbl.create 17 in
+    List.iter (fun x -> Hashtbl.replace typ_var x ()) fargs;
+    make_einstr_of_ast typ_var fbody >>= fun fbody ->
+    OK (fname, { funargs = fargs; funbody = fbody })
   | _ ->
     Error (Printf.sprintf "make_fundef_of_ast: Expected a Tfundef, got %s."
              (string_of_ast a))
