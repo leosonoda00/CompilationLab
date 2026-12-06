@@ -7,13 +7,28 @@ module Set = Collections.IntSet
 
 (* Elimination of NOPs.*)
 
+(* Successors of a node (helper). *)
+let succs_of_node (n: cfg_node) : int list =
+  match n with
+  |Cassign (_, _, s) -> [s]
+  |Cprint (_, s) -> [s]
+  |Ccmp (_, s1, s2) -> [s1; s2]
+  |Cnop s -> [s]
+  |Creturn _ -> []
+
 (* [nop_transitions cfg] gives the list of NOP transitions in a CFG.
 
    If node [n] contains [Cnop s], then [(n,s)] should be in the result.
 *)
 let nop_transitions (cfgfunbody: (int, cfg_node) Hashtbl.t) : (int * int) list =
-   (* TODO *)
-   []
+  let l =
+    Hashtbl.fold (fun n node acc ->
+        match node with
+        |Cnop s -> (n, s) :: acc
+        | _ -> acc
+      ) cfgfunbody [] in
+  (* sorted so that the result does not depend on hash table order *)
+  List.sort compare l
 
 
 (* [follow n l visited] gives the first successor reachable from [n] that is
@@ -25,8 +40,11 @@ let nop_transitions (cfgfunbody: (int, cfg_node) Hashtbl.t) : (int * int) list =
    The [visited] set is used to avoid loops.
    *)
 let rec follow (n: int) (l: (int * int) list) (visited: Set.t) : int =
-   (* TODO *)
-   n
+  if Set.mem n visited then n  (* cycle of NOPs: stop here *)
+  else
+    match List.assoc_opt n l with
+    |None -> n  (* [n] is not a NOP: end of the chain *)
+    |Some s -> follow s l (Set.add n visited)
 
 (* [nop_transitions_closed] contains pairs [(n,s)] such that node [n] starts a
    chain of NOPs ending at node [s]. The course instructors are happy to
@@ -44,14 +62,19 @@ let nop_transitions_closed cfgfunbody =
 (* [replace_succ nop_succs s] gives the new name of the node [s], using the
    list [nop_succs] (as returned by [nop_transitions_closed]).*)
 let replace_succ nop_succs s =
-   (* TODO *)
-   s
+  match List.assoc_opt s nop_succs with
+  |Some t -> t
+  |None -> s
 
 (* [replace_succs nop_succs n] replaces node [n] with an equivalent node whose
    successors have been replaced using [nop_succs]. *)
 let replace_succs nop_succs (n: cfg_node) =
-   (* TODO *)
-   n
+  match n with
+  |Cassign (x, e, s) -> Cassign (x, e, replace_succ nop_succs s)
+  |Cprint (e, s) -> Cprint (e, replace_succ nop_succs s)
+  |Ccmp (e, s1, s2) -> Ccmp (e, replace_succ nop_succs s1, replace_succ nop_succs s2)
+  |Cnop s -> Cnop (replace_succ nop_succs s)
+  |Creturn _ -> n
 
 (* [nop_elim_fun f] applies the [replace_succs] function to each node in the CFG.*)
 let nop_elim_fun ({ cfgfunargs; cfgfunbody; cfgentry } as f: cfg_fun) =
@@ -64,9 +87,18 @@ let nop_elim_fun ({ cfgfunargs; cfgfunbody; cfgentry } as f: cfg_fun) =
      (inaccessible), and apply the [replace_succs] function to the nodes which
      will remain.
   *)
+  let new_entry = replace_succ nop_transf cfgentry in
+  (* A node has a predecessor if it is the (new) entry point or the successor
+     of some node, once successors have been rewritten. *)
+  let referenced =
+    Hashtbl.fold (fun _ node acc ->
+        List.fold_left (fun a s -> Set.add s a) acc
+          (succs_of_node (replace_succs nop_transf node))
+      ) cfgfunbody (Set.singleton new_entry) in
   let cfgfunbody = Collections.hashtbl_filter_map (fun n node ->
-         (* TODO *)
-         Some node
+      if Set.mem n referenced
+      then Some (replace_succs nop_transf node)
+      else None
     ) cfgfunbody in
   (* The returned function contains the new [cfgfunbody] computed above, and
      its entry point is transformed accordingly. *)
